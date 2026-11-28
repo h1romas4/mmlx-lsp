@@ -86,6 +86,7 @@ pub fn check_compiled_playback(
                 command_index,
                 ..
             } => ("mmlx.mdx.playback-check-incomplete", *track, *command_index),
+            _ => ("mmlx.mdx.playback", None, None),
         };
         let span = track
             .zip(command_index)

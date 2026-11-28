@@ -4,6 +4,8 @@ All notable changes to the "mmlx-lsp" extension will be documented in this file.
 
 ## [Unreleased]
 
+- Internal change: Update mmlx to 0.4.0 and soundlog to 0.19.0.
+
 ## [1.2.0] - 2026-11-19
 
 - Add a Playback timeline for moving the playhead and navigating the MML editor cursor.

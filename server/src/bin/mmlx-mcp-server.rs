@@ -2575,7 +2575,7 @@ mod tests {
         for _ in 0..=MAX_COMMANDS {
             builder.add_vgm_command(WaitSamples(1));
         }
-        let bytes: Vec<u8> = builder.finalize().into();
+        let bytes = Vec::<u8>::try_from(builder.finalize()).unwrap();
         let root = test_workspace();
         fs::write(root.join("input.vgm"), &bytes).unwrap();
         let input = read_binary_input(&root, "input.vgm").unwrap();
@@ -2655,7 +2655,7 @@ mod tests {
     fn vgm_stream_writes_soundlog_style_rows_to_a_new_file() {
         let mut builder = soundlog::VgmBuilder::new();
         builder.add_vgm_command(WaitSamples(12));
-        let bytes: Vec<u8> = builder.finalize().into();
+        let bytes = Vec::<u8>::try_from(builder.finalize()).unwrap();
         let header = VgmHeader::from_bytes(&bytes).unwrap();
         let stream = VgmStream::from_vgm(bytes.clone()).unwrap();
         let root = test_workspace();
@@ -2772,10 +2772,10 @@ mod tests {
         let command = VgmCommand::PcmRamWrite(Box::new(PcmRamWrite {
             marker: 0x66,
             chip_type: soundlog::vgm::command::StreamChipType::Ym2612Pcm,
+            instance: soundlog::vgm::command::Instance::Primary,
             read_offset: 0,
             write_offset: 0,
             size: 32 * 1024,
-            data: vec![0x7f; 32 * 1024],
         }));
         let formatted = format_vgm_command(&command);
         assert!(formatted.contains("size=32768"));

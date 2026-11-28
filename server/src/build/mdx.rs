@@ -8,6 +8,41 @@ use soundlog::mdx::convert::{
 use soundlog::mdx::package::MdxPackage;
 use soundlog::meta::Gd3;
 
+/// Errors while converting an MDX package to a serialized VGM.
+#[derive(Debug)]
+pub enum VgmBuildError {
+    /// Converting the MDX playback stream failed.
+    Playback(MdxPlaybackCheckError),
+    /// Serializing the generated VGM document failed validation.
+    Serialization(soundlog::ParseError),
+}
+
+impl std::fmt::Display for VgmBuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Playback(error) => write!(f, "{error}"),
+            Self::Serialization(error) => {
+                write!(f, "failed to serialize generated VGM: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for VgmBuildError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Playback(error) => Some(error),
+            Self::Serialization(error) => Some(error),
+        }
+    }
+}
+
+impl From<MdxPlaybackCheckError> for VgmBuildError {
+    fn from(error: MdxPlaybackCheckError) -> Self {
+        Self::Playback(error)
+    }
+}
+
 fn diagnostic(source: &str, error: mmlx::diagnostic::Diagnostic) -> Value {
     let range = error.span.and_then(|span| {
         let index = SourceFile::new(source)?.line_index();
@@ -64,10 +99,7 @@ fn package(bytes: Vec<u8>, request: &Value) -> Result<MdxPackage, Value> {
     Ok(package)
 }
 
-pub fn vgm(
-    package: &MdxPackage,
-    options: &MdxToVgmOptions,
-) -> Result<Vec<u8>, MdxPlaybackCheckError> {
+pub fn vgm(package: &MdxPackage, options: &MdxToVgmOptions) -> Result<Vec<u8>, VgmBuildError> {
     let mut document = to_vgm_document_with_diagnostics(package, options)?;
     if !package.mdx.header.title.is_empty() {
         document.gd3 = Some(Gd3 {
@@ -75,7 +107,7 @@ pub fn vgm(
             ..Gd3::default()
         });
     }
-    Ok((&document).into())
+    Vec::<u8>::try_from(&document).map_err(VgmBuildError::Serialization)
 }
 
 pub fn build(request: &Value) -> Result<Vec<u8>, Value> {
@@ -97,16 +129,17 @@ pub fn build(request: &Value) -> Result<Vec<u8>, Value> {
             let package = package(bytes, request)?;
             vgm(&package, &options(request)?).map_err(|error| {
                 let (track, command_index) = match &error {
-                    MdxPlaybackCheckError::Conversion {
+                    VgmBuildError::Playback(MdxPlaybackCheckError::Conversion {
                         track,
                         command_index,
                         ..
-                    }
-                    | MdxPlaybackCheckError::LimitExceeded {
+                    })
+                    | VgmBuildError::Playback(MdxPlaybackCheckError::LimitExceeded {
                         track,
                         command_index,
                         ..
-                    } => (*track, *command_index),
+                    }) => (*track, *command_index),
+                    VgmBuildError::Playback(_) | VgmBuildError::Serialization(_) => (None, None),
                 };
                 let span = track.zip(command_index).and_then(|(track, index)| {
                     compiled
