@@ -2,10 +2,9 @@
 
 use mmlx::mdx::frontend::{self, MdxLocation};
 use serde::Serialize;
-use soundlog::chip::Ym2151Spec;
 use soundlog::mdx::{
-    command::{MdxCommand, MdxOpmRegisterWrite},
-    convert::MdxToVgmOptions,
+    command::MdxCommand,
+    convert::{MdxToVgmOptions, to_vgm_stream_generator_with_observer},
     package::MdxPackage,
 };
 use soundlog::vgm::{VgmCallbackStream, command::VgmCommand, stream::StreamResult};
@@ -34,49 +33,20 @@ pub enum SourceEventKind {
 pub struct SourceTrace {
     stream: VgmCallbackStream<'static>,
     events: Rc<RefCell<Vec<SourceEvent>>>,
+    observer_error: Rc<RefCell<Option<String>>>,
     sample: u64,
     finished: bool,
-}
-
-fn remap_offset(old_map: &[(usize, usize)], new_starts: &[usize], offset: usize) -> Option<usize> {
-    if let Some(index) = old_map.iter().position(|(start, _)| *start == offset) {
-        return new_starts.get(index).copied();
-    }
-    if let Some(mapped) = old_map
-        .iter()
-        .enumerate()
-        .find_map(|(index, (start, length))| {
-            let relative = offset.checked_sub(*start)?;
-            if relative < *length {
-                new_starts.get(index)?.checked_add(relative)
-            } else {
-                None
-            }
-        })
-    {
-        return Some(mapped);
-    }
-    old_map.last().and_then(|(start, length)| {
-        (start.checked_add(*length)? == offset)
-            .then(|| new_starts.get(old_map.len()).copied())
-            .flatten()
-    })
 }
 
 impl SourceTrace {
     pub fn new(source: &str, looped: bool) -> Result<Self, String> {
         let parsed = frontend::parse(source).map_err(|error| error.to_string())?;
         let compiled = frontend::compile(&parsed).map_err(|error| error.to_string())?;
-        let mut mdx = compiled.document().clone();
-        let old_map = mdx.sourcemap().map_err(|error| error.to_string())?;
-        let mut locations = Vec::new();
-        for (track, commands) in mdx.tracks.iter_mut().enumerate() {
-            let original = std::mem::take(commands);
-            let mut starts = Vec::new();
-            let mut command_indices = Vec::new();
-            let mut offset = 0;
-            for (index, command) in original.iter().enumerate() {
-                starts.push(offset);
+        let mdx = compiled.document().clone();
+        let mut locations = Vec::with_capacity(mdx.tracks.len());
+        for (track, commands) in mdx.tracks.iter().enumerate() {
+            let mut track_locations = Vec::with_capacity(commands.len());
+            for (index, command) in commands.iter().enumerate() {
                 let span = compiled
                     .source_map()
                     .get(&MdxLocation::TrackCommand { track, index });
@@ -89,10 +59,9 @@ impl SourceTrace {
                     MdxCommand::Tempo(tempo) => Some(tempo.value.max(1)),
                     _ => None,
                 };
-                if (timed && span.is_some()) || clear || tempo.is_some() {
-                    let id = u16::try_from(locations.len() + 1)
-                        .map_err(|_| "Too many playback source locations")?;
-                    locations.push(SourceEvent {
+                let event = if (timed && span.is_some()) || clear || tempo.is_some() {
+                    let span = span.map(|span| (span.start(), span.end()));
+                    Some(SourceEvent {
                         position: 0.0,
                         channel: track,
                         kind: if clear {
@@ -109,101 +78,62 @@ impl SourceTrace {
                         } else if tempo.is_some() {
                             None
                         } else {
-                            span.map(|span| span.start())
+                            span.map(|(start, _)| start)
                         },
                         end: if clear {
                             None
                         } else if tempo.is_some() {
                             None
                         } else {
-                            span.map(|span| span.end())
+                            span.map(|(_, end)| end)
                         },
                         tempo,
-                    });
-                    for (register, value) in [(2, id as u8), (3, (id >> 8) as u8)] {
-                        commands.push(MdxCommand::OpmRegisterWrite(MdxOpmRegisterWrite {
-                            register,
-                            value,
-                        }));
-                        offset += 3;
-                    }
-                }
-                command_indices.push(commands.len());
-                let mut command = command.clone();
-                if let MdxCommand::OpmRegisterWrite(write) = &mut command
-                    && matches!(write.register, 2 | 3)
-                {
-                    write.register = 0;
-                }
-                offset += command.to_mdx_bytes().ok_or("Invalid MDX command")?.len();
-                commands.push(command);
-            }
-            starts.push(offset);
-            for (index, original) in original.iter().enumerate() {
-                let jump = match original {
-                    MdxCommand::LoopEnd(jump)
-                    | MdxCommand::LoopEscape(jump)
-                    | MdxCommand::Jump(jump) => Some(jump),
-                    MdxCommand::EndOfTrackLoop(jump) if jump.offset != 0 => Some(jump),
-                    _ => None,
+                    })
+                } else {
+                    None
                 };
-                if let Some(jump) = jump {
-                    let (old_start, length) = old_map[track][index];
-                    let adjustment = if matches!(original, MdxCommand::LoopEscape(_)) {
-                        2
-                    } else {
-                        0
-                    };
-                    let target = (old_start + length)
-                        .checked_add_signed(isize::from(jump.offset) + adjustment)
-                        .ok_or("Invalid playback loop target")?;
-                    let target = remap_offset(&old_map[track], &starts, target)
-                        .ok_or("Invalid playback loop boundary")?;
-                    let command_index = command_indices[index];
-                    let command_end = starts[index + 1];
-                    let value = i16::try_from(target as isize - command_end as isize - adjustment)
-                        .map_err(|_| "Playback source loop is too large")?;
-                    match &mut commands[command_index] {
-                        MdxCommand::LoopEnd(jump)
-                        | MdxCommand::LoopEscape(jump)
-                        | MdxCommand::EndOfTrackLoop(jump)
-                        | MdxCommand::Jump(jump) => jump.offset = value,
-                        _ => unreachable!(),
-                    }
-                }
+                track_locations.push(event);
             }
+            locations.push(track_locations);
         }
         let options = MdxToVgmOptions {
             loop_count: if looped { None } else { Some(1) },
             ..Default::default()
         };
-        let mut stream =
-            VgmCallbackStream::from_generator((MdxPackage { mdx, pdx: None }, options).into());
         let events = Rc::new(RefCell::new(Vec::new()));
         let observed = Rc::clone(&events);
-        let mut low = None;
-        stream.on_write(move |_, spec: Ym2151Spec, sample, _| {
-            if spec.register == 2 {
-                low = Some(spec.value);
-            } else if spec.register == 3 {
-                if let Some(low) = low.take() {
-                    let id = u16::from(low) | (u16::from(spec.value) << 8);
-                    if let Some(location) = id
-                        .checked_sub(1)
-                        .and_then(|id| locations.get(usize::from(id)))
-                    {
-                        let mut event = location.clone();
-                        event.position = sample as f64 / 44100.0;
-                        observed.borrow_mut().push(event);
+        let observer_error = Rc::new(RefCell::new(None::<String>));
+        let callback_error = Rc::clone(&observer_error);
+        let generator = to_vgm_stream_generator_with_observer(
+            MdxPackage { mdx, pdx: None },
+            options,
+            move |event| {
+                let Some(location) = locations
+                    .get(event.data.track)
+                    .and_then(|track| track.get(event.data.command_index))
+                else {
+                    let mut error = callback_error.borrow_mut();
+                    if error.is_none() {
+                        *error = Some(format!(
+                            "Invalid MDX execution position: track {}, command {}",
+                            event.data.track, event.data.command_index
+                        ));
                     }
-                }
-            } else {
-                low = None;
-            }
-        });
+                    return;
+                };
+                let Some(mut location) = location.clone() else {
+                    return;
+                };
+                location.position = event.sample as f64 / 44100.0;
+                observed.borrow_mut().push(location);
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        let stream = VgmCallbackStream::from_generator(generator);
         Ok(Self {
             stream,
             events,
+            observer_error,
             sample: 0,
             finished: false,
         })
@@ -217,6 +147,9 @@ impl SourceTrace {
         if !until.is_finite() || until < 0.0 {
             return Err("Invalid playback source position".into());
         }
+        if let Some(error) = self.observer_error.borrow().clone() {
+            return Err(error);
+        }
         let mut commands = 0;
         while !self.finished
             && self.sample as f64 / 44100.0 <= until
@@ -224,12 +157,15 @@ impl SourceTrace {
             && commands < 8192
         {
             commands += 1;
-            match self
+            let result = self
                 .stream
                 .next()
                 .transpose()
-                .map_err(|error| error.to_string())?
-            {
+                .map_err(|error| error.to_string())?;
+            if let Some(error) = self.observer_error.borrow().clone() {
+                return Err(error);
+            }
+            match result {
                 Some(StreamResult::Command(VgmCommand::WaitSamples(wait))) => {
                     self.sample += u64::from(wait.0)
                 }
@@ -237,25 +173,20 @@ impl SourceTrace {
                 _ => {}
             }
         }
-        Ok((
-            std::mem::take(&mut *self.events.borrow_mut()),
-            self.finished,
-        ))
+        let (events, has_pending) = {
+            let mut events = self.events.borrow_mut();
+            let count = events.len().min(256);
+            let batch = events.drain(..count).collect();
+            (batch, !events.is_empty())
+        };
+        Ok((events, self.finished && !has_pending))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn remap_offset_prefers_exact_command_start_over_previous_command_end() {
-        let old_map = [(0, 3), (3, 4), (7, 1)];
-        let new_starts = [0, 6, 10, 11];
-        assert_eq!(remap_offset(&old_map, &new_starts, 3), Some(6));
-        assert_eq!(remap_offset(&old_map, &new_starts, 5), Some(8));
-        assert_eq!(remap_offset(&old_map, &new_starts, 8), Some(11));
-    }
+    use soundlog::chip::Ym2151Spec;
 
     #[test]
     fn nested_repeats_and_escapes_keep_original_note_times() {
@@ -365,6 +296,28 @@ mod tests {
         assert_eq!(tempos[0].tempo, Some(216));
         assert_eq!(tempos[1].tempo, Some(175));
         assert!((tempos[1].position - 0.49152).abs() < 1.0 / 44100.0);
+    }
+
+    #[test]
+    fn source_trace_batches_more_than_256_events_without_dropping_them() {
+        let source = format!("A t120 o4 {}", vec!["c16"; 300].join(" "));
+        let mut trace = SourceTrace::new(&source, false).unwrap();
+        let mut events = Vec::new();
+        for _ in 0..10 {
+            let (batch, done) = trace.next(100.0).unwrap();
+            assert!(batch.len() <= 256);
+            events.extend(batch);
+            if done {
+                break;
+            }
+        }
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event.kind, SourceEventKind::Note) && event.start.is_some())
+                .count(),
+            300
+        );
     }
 
     #[test]
