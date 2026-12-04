@@ -4,7 +4,7 @@ All notable changes to the "mmlx-lsp" extension will be documented in this file.
 
 ## [1.3.0] - Unreleased
 
-- Internal change: Update mmlx to 0.4.0 and soundlog to 0.19.0.
+- Internal change: Update mmlx to 0.5.0 and soundlog to 0.20.0.
 - Internal change: Trace MDX source playback with soundlog execution events.
 
 ## [1.2.0] - 2026-11-19

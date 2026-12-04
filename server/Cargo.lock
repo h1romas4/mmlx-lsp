@@ -713,9 +713,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mmlx"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2aab566edd6d30f14a617c159f0b5e127b6fadda5c382bb4f3b838b2f3ff28aa"
+checksum = "995015624f25c02f9832056a84d878149815ea16f6da0077a669e93907da72d3"
 dependencies = [
  "pest",
  "pest_derive",
@@ -1195,9 +1195,9 @@ checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
 name = "soundlog"
-version = "0.19.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a3e4f111daba44008d0c2e63b265448eaa91121d1aeb30e1c4665fbafa2d789"
+checksum = "d32e3203b2419c2fd20690759d43d2368a9f6e1838b7337de480d8fb2c36f816"
 
 [[package]]
 name = "stable_deref_trait"
