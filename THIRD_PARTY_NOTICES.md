@@ -5,7 +5,7 @@ notices accompany the emulator WASM distributed in the VSIX.
 
 ## ymfm-sys and ymfm
 
-ymfm-sys 0.2.0: https://crates.io/crates/ymfm-sys
+ymfm-sys 0.4.0: https://crates.io/crates/ymfm-sys
 
 Copyright (c) 2026, h1romas4
 All rights reserved.
