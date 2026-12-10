@@ -4,6 +4,7 @@ All notable changes to the "mmlx-lsp" extension will be documented in this file.
 
 ## [1.3.0] - Unreleased
 
+- Update JavaScript dependencies, including TypeScript 7 and vscode-languageclient 12.
 - Replace VGM build and stream tick limits with a source-time limit in seconds
   (`maxSeconds` / `max_seconds`, default 1200); a separate total playback-step
   limit of 1,000,000 bounds conversion work.
