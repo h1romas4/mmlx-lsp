@@ -204,12 +204,12 @@
             "maximum": 4294967295,
             "description": "Finite VGM loop count. If omitted, preserve native VGM loop points."
           },
-          "maxTicks": {
+          "maxSeconds": {
             "type": "integer",
             "minimum": 1,
             "maximum": 4294967295,
-            "default": 100000,
-            "description": "Maximum playback ticks for VGM conversion."
+            "default": 1200,
+            "description": "Maximum source time in seconds per traversal for VGM conversion."
           }
         }
       }
@@ -303,13 +303,13 @@
           "scope": "resource",
           "description": "MIDI input port name selected on the extension host. Empty means no port selected. Selection does not open the port or receive MIDI messages."
         },
-        "mmlx.build.maxTicks": {
+        "mmlx.build.maxSeconds": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967295,
-          "default": 100000,
+          "default": 1200,
           "scope": "resource",
-          "description": "Default maximum playback ticks for VGM conversion. An explicit task maxTicks overrides this setting."
+          "description": "Default maximum source time in seconds per traversal for VGM conversion. An explicit task maxSeconds overrides this setting."
         }
       }
     },

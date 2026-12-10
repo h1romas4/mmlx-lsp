@@ -19,7 +19,7 @@ interface BuildDefinition extends TaskDefinition {
 	pdx?: string;
 	adpcmMode?: 'through' | 'resample' | 'lpf';
 	loopCount?: number;
-	maxTicks?: number;
+	maxSeconds?: number;
 }
 
 interface SaveBuildState {
@@ -253,6 +253,12 @@ export class BuildTerminal implements Pseudoterminal {
 			}
 			const formats: ('mdx' | 'vgm')[] = format === 'both'
 				? extension === '.mml' ? ['mdx', 'vgm'] : ['vgm'] : [format];
+			if (formats.includes('vgm') && 'maxTicks' in definition) {
+				throw new Error('Task option maxTicks was replaced by maxSeconds.');
+			}
+			if (formats.includes('vgm') && configuration.get('build.maxTicks') !== undefined) {
+				throw new Error('Setting mmlx.build.maxTicks was replaced by mmlx.build.maxSeconds.');
+			}
 			const outputDirectory = configuration.get<string>('build.outputDirectory', 'build');
 			const explicit = definition.output ? resolveUri(definition.output, this.folder) : undefined;
 			const outputExtension = explicit ? path.posix.extname(explicit.path) : '';
@@ -280,7 +286,7 @@ export class BuildTerminal implements Pseudoterminal {
 				pdx: pdxPath ? Array.from(await workspace.fs.readFile(resolveUri(pdxPath, this.folder))) : undefined,
 				adpcmMode: definition.adpcmMode ?? configuration.get<'through' | 'resample' | 'lpf'>('build.adpcmMode', 'resample'),
 				loopCount,
-				maxTicks: definition.maxTicks ?? configuration.get<number>('build.maxTicks', 100000)
+				maxSeconds: definition.maxSeconds ?? configuration.get<number>('build.maxSeconds', 1200)
 			};
 			const wasmUri = Uri.joinPath(this.extensionUri,
 				'server', 'target', 'wasm32-wasip1-threads', 'release', 'mmlx-build.wasm');

@@ -4,7 +4,10 @@ All notable changes to the "mmlx-lsp" extension will be documented in this file.
 
 ## [1.3.0] - Unreleased
 
-- Internal change: Update mmlx to 0.6.0 and soundlog to 0.21.0.
+- Replace VGM build and stream tick limits with a source-time limit in seconds
+  (`maxSeconds` / `max_seconds`, default 1200); a separate total playback-step
+  limit of 1,000,000 bounds conversion work.
+- Internal change: Update mmlx to 0.7.0 and soundlog to 0.22.0.
 - Internal change: Update ymfm-sys to 0.4.0.
 - Internal change: Trace MDX source playback with soundlog execution events.
 

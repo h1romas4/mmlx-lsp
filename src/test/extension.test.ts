@@ -4609,7 +4609,7 @@ finally:
 		const folder = vscode.workspace.workspaceFolders?.[0];
 		assert.ok(folder);
 		const configuration = vscode.workspace.getConfiguration('mmlx', folder.uri);
-		const keys = ['format', 'onSave', 'adpcmMode', 'loopCount', 'maxTicks', 'pdx', 'outputDirectory'];
+		const keys = ['format', 'onSave', 'adpcmMode', 'loopCount', 'maxSeconds', 'pdx', 'outputDirectory'];
 		const previous = keys.map(key => {
 			const setting = configuration.inspect(`build.${key}`);
 			return vscode.workspace.workspaceFile ? setting?.workspaceFolderValue : setting?.workspaceValue;
@@ -4654,15 +4654,15 @@ finally:
 			await provider.resolveWebviewView(view);
 			await waitFor(message => message.editable && message.folder === folder.uri.toString());
 			for (const [key, value] of [['format', 'vgm'], ['onSave', false], ['adpcmMode', 'lpf'], ['loopCount', 3],
-				['maxTicks', 123456], ['pdx', 'samples/test.pdx'], ['outputDirectory', 'generated']] as const) {
+				['maxSeconds', 123456], ['pdx', 'samples/test.pdx'], ['outputDirectory', 'generated']] as const) {
 				messages.fire({ type: 'updateBuildSetting', folder: folder.uri.toString(), key, value });
 				await waitFor(message => message.editable && !message.saving && message.values[key] === value);
 				assert.strictEqual(vscode.workspace.getConfiguration('mmlx', folder.uri).get(`build.${key}`), value);
 			}
 			const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder.uri, '.vscode', 'settings.json')));
 			assert.ok(text.includes('"mmlx.build.format"'));
-			assert.ok(text.includes('"mmlx.build.maxTicks"'));
-			for (const [key, value] of [['format', 'invalid'], ['loopCount', -1], ['maxTicks', 0], ['outputDirectory', '']] as const) {
+			assert.ok(text.includes('"mmlx.build.maxSeconds"'));
+			for (const [key, value] of [['format', 'invalid'], ['loopCount', -1], ['maxSeconds', 0], ['outputDirectory', '']] as const) {
 				messages.fire({ type: 'updateBuildSetting', folder: folder.uri.toString(), key, value });
 				assert.ok(latest?.error);
 			}
@@ -4793,6 +4793,7 @@ finally:
 			assert.ok(vgmResponse.result?.content, JSON.stringify(vgmResponse));
 			const vgmResult = JSON.parse(vgmResponse.result.content[0].text);
 			assert.strictEqual(vgmResult.format, 'VGM');
+			assert.strictEqual(vgmResult.max_seconds, 1200);
 			assert.strictEqual((await vscode.workspace.fs.readFile(vgmPath)).byteLength, vgmResult.byte_length);
 			const vgmFromMdxPath = vscode.Uri.joinPath(buildDirectory, 'song-from-mdx.vgm');
 			const builtVgmFromMdx = await request({ jsonrpc: '2.0', id: 16, method: 'tools/call',
@@ -4802,13 +4803,14 @@ finally:
 					output_path: `${buildRelativeDirectory}/song-from-mdx.vgm`,
 					adpcm_mode: 'resample',
 					loop_count: 2,
-					max_ticks: 1000
+					max_seconds: 1000
 				} } });
 			const vgmFromMdxResponse = await builtVgmFromMdx.json();
 			assert.ok(vgmFromMdxResponse.result?.content, JSON.stringify(vgmFromMdxResponse));
 			const vgmFromMdxResult = JSON.parse(vgmFromMdxResponse.result.content[0].text);
 			assert.strictEqual(vgmFromMdxResult.format, 'VGM');
 			assert.strictEqual(vgmFromMdxResult.loop_count, 2);
+			assert.strictEqual(vgmFromMdxResult.max_seconds, 1000);
 			assert.strictEqual((await vscode.workspace.fs.readFile(vgmFromMdxPath)).byteLength, vgmFromMdxResult.byte_length);
 			const duplicateMdx = await request({ jsonrpc: '2.0', id: 13, method: 'tools/call',
 				params: { name: 'mmlx_build_mdx', arguments: {
@@ -5730,7 +5732,7 @@ finally:
 			assert.ok((await vscode.commands.getCommands()).includes('workbench.files.action.refreshFilesExplorer'));
 			const input = vscode.Uri.joinPath(directory, 'song.mml');
 			const output = vscode.Uri.joinPath(directory, 'generated', 'song.mdx');
-			await vscode.workspace.fs.writeFile(input, new TextEncoder().encode('A r4 L r4'));
+			await vscode.workspace.fs.writeFile(input, new TextEncoder().encode('A r1 L r1'));
 			const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(directory, '**/*.mdx'));
 			let timeout: ReturnType<typeof setTimeout> | undefined;
 			let subscription: vscode.Disposable | undefined;
@@ -5909,7 +5911,7 @@ finally:
 			await vscode.workspace.fs.writeFile(input, new TextEncoder().encode('A r4 L r4'));
 			await vscode.workspace.fs.writeFile(pdx, new Uint8Array(768));
 			const configuration = vscode.workspace.getConfiguration('mmlx', input);
-			const values = { pdx: 'configured-missing.pdx', adpcmMode: 'lpf', loopCount: 3, maxTicks: 1 };
+			const values = { pdx: 'configured-missing.pdx', adpcmMode: 'lpf', loopCount: 3, maxSeconds: 1 };
 			const previous = Object.fromEntries(Object.keys(values).map(key =>
 				[key, configuration.inspect(`build.${key}`)?.workspaceValue]));
 			try {
@@ -5917,19 +5919,42 @@ finally:
 					await configuration.update(`build.${key}`, value, vscode.ConfigurationTarget.Workspace);
 				}
 				const definition = { type: 'mmlx' as const, input: input.fsPath, output: output.fsPath, format: 'vgm' as const };
+				const legacy = await runBuildTerminal({ ...definition, maxTicks: 1 });
+				assert.strictEqual(legacy.code, 1);
+				assert.match(legacy.output, /maxTicks.*maxSeconds/);
+				const settings = vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, '.vscode', 'settings.json');
+				const settingsBytes = await vscode.workspace.fs.readFile(settings);
+				const waitForLegacySetting = async (value: number | undefined) => {
+					for (let attempt = 0; attempt < 100; attempt++) {
+						if (vscode.workspace.getConfiguration('mmlx', input).get('build.maxTicks') === value) { return; }
+						await new Promise(resolve => setTimeout(resolve, 50));
+					}
+					throw new Error('Legacy setting change was not observed');
+				};
+				try {
+					const text = new TextDecoder().decode(settingsBytes);
+					await vscode.workspace.fs.writeFile(settings, new TextEncoder().encode(text.replace('{', '{\n  "mmlx.build.maxTicks": 1,')));
+					await waitForLegacySetting(1);
+					const legacySetting = await runBuildTerminal(definition);
+					assert.strictEqual(legacySetting.code, 1);
+					assert.match(legacySetting.output, /maxTicks.*maxSeconds/);
+				} finally {
+					await vscode.workspace.fs.writeFile(settings, settingsBytes);
+					await waitForLegacySetting(undefined);
+				}
 				const missing = await runBuildTerminal(definition);
 				assert.strictEqual(missing.code, 1);
 				assert.ok(missing.output.includes('configured-missing.pdx'));
 				const limited = await runBuildTerminal({ ...definition, pdx: pdx.fsPath });
 				assert.strictEqual(limited.code, 1);
-				assert.match(limited.output, /tick/i);
-				const configured = await runBuildTerminal({ ...definition, pdx: pdx.fsPath, maxTicks: 100000 });
+				assert.match(limited.output, /duration/i);
+				const configured = await runBuildTerminal({ ...definition, pdx: pdx.fsPath, maxSeconds: 100000 });
 				assert.strictEqual(configured.code, 0);
 				assert.ok(configured.output.includes('VGM [3 playthrough(s)]'));
 				const configuredBytes = Buffer.from(await vscode.workspace.fs.readFile(output));
 				assert.strictEqual(configuredBytes.readUInt32LE(0x1c), 0);
 				const explicit = await runBuildTerminal({ ...definition, pdx: pdx.fsPath,
-					maxTicks: 100000, loopCount: 1, adpcmMode: 'through' });
+					maxSeconds: 100000, loopCount: 1, adpcmMode: 'through' });
 				assert.strictEqual(explicit.code, 0);
 				assert.ok(explicit.output.includes('VGM [1 playthrough(s)]'));
 				const explicitBytes = Buffer.from(await vscode.workspace.fs.readFile(output));
@@ -6126,7 +6151,7 @@ finally:
 			const output = vscode.Uri.joinPath(directory, 'long.vgm');
 			await vscode.workspace.fs.writeFile(input, new TextEncoder().encode('A [[r1]255]255'));
 			assert.notStrictEqual(await runBuildTask({ type: 'mmlx', input: input.fsPath,
-				output: output.fsPath, format: 'vgm', maxTicks: 4294967295 }, true), 0);
+				output: output.fsPath, format: 'vgm', maxSeconds: 4294967295 }, true), 0);
 			await assert.rejects(async () => vscode.workspace.fs.stat(output));
 		});
 	});

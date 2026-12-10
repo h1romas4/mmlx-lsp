@@ -115,11 +115,15 @@ restarting the language server.
 | `mmlx.build.pdx` | PDX file path for VGM builds and NanoDrive8 Playback, relative to the workspace folder or absolute. When empty, look for the referenced PDX beside the input, accepting case-insensitive filenames. |
 | `mmlx.build.adpcmMode` | ADPCM processing for VGM builds and NanoDrive8 Playback: `through`, `resample` (default), or `lpf`. |
 | `mmlx.build.loopCount` | `0` preserves native VGM loop points; positive values produce finite playback without a loop point. |
-| `mmlx.build.maxTicks` | Positive playback tick limit for VGM conversion. |
+| `mmlx.build.maxSeconds` | Positive source-time limit in seconds per traversal for VGM conversion (default: 1200). |
+
+Replace the old `mmlx.build.maxTicks` setting and task `maxTicks` option with
+`mmlx.build.maxSeconds` and `maxSeconds`; tick counts are not seconds.
+VGM conversion also has a total limit of 1,000,000 playback steps across loops.
 
 MDX output checks parsing and compilation without loading PDX samples.
 VGM conversion requires any referenced PDX and reports playback errors or
-tick-limit failures before saving the output. When building both formats,
+limit failures before saving the output. When building both formats,
 neither output is saved until both conversions succeed. Loop points for per-track
 MDX F1 loops are estimates.
 

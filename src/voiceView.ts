@@ -63,7 +63,7 @@ export async function listMidiInputPorts(): Promise<string[]> {
 
 const buildSettingsDefaults = {
 	format: 'both', onSave: false, outputDirectory: 'build', pdx: '',
-	adpcmMode: 'resample', loopCount: 0, maxTicks: 100000
+	adpcmMode: 'resample', loopCount: 0, maxSeconds: 1200
 };
 
 const buildSettingsValidators: Record<keyof typeof buildSettingsDefaults, (value: unknown) => boolean> = {
@@ -73,7 +73,7 @@ const buildSettingsValidators: Record<keyof typeof buildSettingsDefaults, (value
 	pdx: value => typeof value === 'string',
 	adpcmMode: value => typeof value === 'string' && ['through', 'resample', 'lpf'].includes(value),
 	loopCount: value => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4294967295,
-	maxTicks: value => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 4294967295
+	maxSeconds: value => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 4294967295
 };
 
 function utf16OffsetAtUtf8Byte(source: string, byteOffset: number): number | undefined {

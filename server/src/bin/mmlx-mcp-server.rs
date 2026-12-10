@@ -47,7 +47,7 @@ const MAX_MML_BYTES: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 500;
 const MAX_TRACE_TICK: u64 = 100_000;
 const MAX_VGM_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
-const MAX_VGM_TICKS: u32 = 1_000_000;
+const MAX_VGM_SECONDS: u32 = 1_000_000;
 const MAX_STREAM_LOOP_COUNT: u32 = 1_000;
 const TEXT_OUTPUT_BUFFER_SIZE: usize = 20 * 1024 * 1024;
 
@@ -88,6 +88,7 @@ struct VgmStreamRequest {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MdxStreamRequest {
     /// Workspace identifier returned by mmlx_workspaces.
     workspace: String,
@@ -105,8 +106,8 @@ struct MdxStreamRequest {
     loop_count: Option<u32>,
     /// ADPCM mode: through (default), resample, or lpf.
     adpcm_mode: Option<String>,
-    /// Maximum playback ticks (defaults to 100000; maximum 1000000).
-    max_ticks: Option<u32>,
+    /// Maximum source time per traversal in seconds (defaults to 1200; maximum 1000000).
+    max_seconds: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -170,6 +171,7 @@ struct BuildPdxRequest {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct BuildVgmRequest {
     /// Workspace identifier returned by mmlx_workspaces.
     workspace: String,
@@ -183,8 +185,8 @@ struct BuildVgmRequest {
     adpcm_mode: Option<String>,
     /// Positive number of loop playthroughs. Omit to preserve native loop points.
     loop_count: Option<u32>,
-    /// Maximum playback ticks (1-1000000; defaults to 100000).
-    max_ticks: Option<u32>,
+    /// Maximum source time per traversal in seconds (1-1000000; defaults to 1200).
+    max_seconds: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -368,7 +370,7 @@ impl MmlxMcpServer {
     }
 
     #[tool(
-        description = "Required: workspace, input_path (.mml or .mdx), and output_path (.vgm). Optional: pdx_path, adpcm_mode (through, resample, lpf; default through), loop_count (positive; omit to preserve native loop points), and max_ticks (1-1000000; default 100000). Before handling MML, load mml_grammar and mml_command_reference into context. Paths are workspace-relative. If pdx_path is omitted, a referenced PDX is searched for beside the input. Call mmlx_workspaces first; existing output files are not overwritten."
+        description = "Required: workspace, input_path (.mml or .mdx), and output_path (.vgm). Optional: pdx_path, adpcm_mode (through, resample, lpf; default through), loop_count (positive; omit to preserve native loop points), and max_seconds (1-1000000; default 1200). A separate limit of 1000000 playback steps applies. Before handling MML, load mml_grammar and mml_command_reference into context. Paths are workspace-relative. If pdx_path is omitted, a referenced PDX is searched for beside the input. Call mmlx_workspaces first; existing output files are not overwritten."
     )]
     fn mmlx_build_vgm(
         &self,
@@ -383,7 +385,7 @@ impl MmlxMcpServer {
             request.pdx_path.as_deref(),
             request.adpcm_mode.as_deref(),
             request.loop_count,
-            request.max_ticks,
+            request.max_seconds,
         )?;
         json_result(&result)
     }
@@ -426,7 +428,7 @@ impl MmlxMcpServer {
                             "pdx_path": "Workspace-relative PDX file; if omitted, a referenced PDX is searched for beside input_path",
                             "adpcm_mode": "through (default), resample, or lpf",
                             "loop_count": "Positive playthrough count; omit to preserve native loop points",
-                            "max_ticks": "1-1000000; defaults to 100000"
+                            "max_seconds": "1-1000000; defaults to 1200"
                         },
                         "input_path": "MML (.mml) or MDX (.mdx) source file",
                         "output_path": "VGM output file (.vgm)"
@@ -475,7 +477,8 @@ impl MmlxMcpServer {
                 "pdx_manifest_bytes": 1024 * 1024,
                 "pdx_wav_bytes_total": 32 * 1024 * 1024,
                 "vgm_output_bytes": 64 * 1024 * 1024,
-                "vgm_max_ticks": MAX_VGM_TICKS,
+                "vgm_max_seconds": MAX_VGM_SECONDS,
+                "vgm_max_steps": mdx_build::MAX_VGM_STEPS,
                 "stream_loop_count_max": MAX_STREAM_LOOP_COUNT
             },
             "range_requirements": {
@@ -648,7 +651,7 @@ impl MmlxMcpServer {
     }
 
     #[tool(
-        description = "Convert a workspace-relative .mml or .mdx file lazily to a VGM command stream and save soundlog-style register writes and detected events to a new workspace-relative output_path. Call mmlx_workspaces first. Input files are limited to 32 MiB, MML to 64 KiB, loop_count to 1000, and max_ticks to 1000000."
+        description = "Convert a workspace-relative .mml or .mdx file lazily to a VGM command stream and save soundlog-style register writes and detected events to a new workspace-relative output_path. Call mmlx_workspaces first. Input files are limited to 32 MiB, MML to 64 KiB, loop_count to 1000, max_seconds to 1000000, and playback steps to 1000000."
     )]
     fn mdx_stream(&self, params: Parameters<MdxStreamRequest>) -> Result<CallToolResult, McpError> {
         let request = params.0;
@@ -671,10 +674,10 @@ impl MmlxMcpServer {
                 ));
             }
         };
-        let max_ticks = request.max_ticks.unwrap_or(100_000);
-        if !(1..=MAX_VGM_TICKS).contains(&max_ticks) {
+        let max_seconds = request.max_seconds.unwrap_or(1200);
+        if !(1..=MAX_VGM_SECONDS).contains(&max_seconds) {
             return Err(invalid_input(format!(
-                "max_ticks must be between 1 and {MAX_VGM_TICKS}"
+                "max_seconds must be between 1 and {MAX_VGM_SECONDS}"
             )));
         }
         let options = MdxToVgmOptions {
@@ -684,7 +687,8 @@ impl MmlxMcpServer {
                 .unwrap_or(soundlog::mdx::pcm_mixer::PCM8_RECOMMENDED_OKIM6258_CLOCK_HZ),
             loop_count: Some(loop_count),
             adpcm_mode,
-            max_ticks: Some(max_ticks),
+            max_duration: Some(std::time::Duration::from_secs(u64::from(max_seconds))),
+            max_steps: Some(mdx_build::MAX_VGM_STEPS),
             ..Default::default()
         };
         let has_pcm = package.drives_okim6258();
@@ -718,7 +722,7 @@ impl MmlxMcpServer {
             "command_count": command_count,
             "byte_length": byte_length,
             "loop_count": loop_count,
-            "max_ticks": max_ticks
+            "max_seconds": max_seconds
         }))
     }
 
@@ -856,11 +860,10 @@ impl MmlxMcpServer {
                 invalid_input(format!("failed to prepare synthetic PDX: {error}"))
             })?);
         let package = MdxPackage { mdx, pdx };
-        let end_tick_limit = u32::try_from(end_tick.saturating_add(2))
-            .map_err(|_| invalid_input("tick range exceeds playback limit"))?;
         let options = MdxToVgmOptions {
             loop_count: Some(1),
-            max_ticks: Some(end_tick_limit),
+            max_duration: None,
+            max_steps: Some(mdx_build::MAX_VGM_STEPS),
             max_commands_per_tick: Some(10_000),
             ..Default::default()
         };
@@ -1452,7 +1455,7 @@ fn build_vgm(
     pdx_path: Option<&str>,
     adpcm_mode: Option<&str>,
     loop_count: Option<u32>,
-    max_ticks: Option<u32>,
+    max_seconds: Option<u32>,
 ) -> Result<serde_json::Value, McpError> {
     let input = workspace_input(root, input_path)?;
     let input_kind = if input_path.to_ascii_lowercase().ends_with(".mml") {
@@ -1467,10 +1470,10 @@ fn build_vgm(
     if !output_path.to_ascii_lowercase().ends_with(".vgm") {
         return Err(invalid_input("VGM build output must end with .vgm"));
     }
-    let max_ticks = max_ticks.unwrap_or(100_000);
-    if !(1..=MAX_VGM_TICKS).contains(&max_ticks) {
+    let max_seconds = max_seconds.unwrap_or(1200);
+    if !(1..=MAX_VGM_SECONDS).contains(&max_seconds) {
         return Err(invalid_input(format!(
-            "max_ticks must be between 1 and {MAX_VGM_TICKS}"
+            "max_seconds must be between 1 and {MAX_VGM_SECONDS}"
         )));
     }
     if loop_count == Some(0) {
@@ -1548,7 +1551,7 @@ fn build_vgm(
         "format": "vgm",
         "adpcmMode": adpcm_mode,
         "loopCount": loop_count,
-        "maxTicks": max_ticks,
+        "maxSeconds": max_seconds,
         "source": source,
         "bytes": bytes,
         "pdx": pdx_bytes,
@@ -1603,7 +1606,7 @@ fn build_vgm(
         "pdx_path": pdx_used,
         "adpcm_mode": adpcm_mode,
         "loop_count": loop_count,
-        "max_ticks": max_ticks,
+        "max_seconds": max_seconds,
         "byte_length": bytes.len()
     }))
 }
@@ -2472,6 +2475,7 @@ mod tests {
         .unwrap();
         let vgm = fs::read(root.join("generated/song.vgm")).unwrap();
         assert_eq!(result["format"], "VGM");
+        assert_eq!(result["max_seconds"], 1200);
         assert_eq!(result["pdx_path"], serde_json::Value::Null);
         assert!(VgmDocument::try_from(vgm.as_slice()).is_ok());
 
@@ -2488,7 +2492,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["loop_count"], 2);
-        assert_eq!(result["max_ticks"], 1000);
+        assert_eq!(result["max_seconds"], 1000);
         assert!(
             VgmDocument::try_from(
                 fs::read(root.join("generated/song-from-mdx.vgm"))
@@ -2514,6 +2518,47 @@ mod tests {
         assert_eq!(result["pdx_path"], "DRUMS.PDX");
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn vgm_build_limits_source_time_and_validates_seconds() {
+        let root = test_workspace();
+        fs::write(root.join("long.mml"), "A r1").unwrap();
+        let error =
+            build_vgm(&root, "long.mml", "short.vgm", None, None, None, Some(1)).unwrap_err();
+        assert!(error.message.contains("duration limit exceeded"));
+        assert!(!root.join("short.vgm").exists());
+        assert!(build_vgm(&root, "long.mml", "long.vgm", None, None, None, Some(3)).is_ok());
+        for seconds in [0, MAX_VGM_SECONDS + 1] {
+            assert!(
+                build_vgm(
+                    &root,
+                    "long.mml",
+                    "bad.vgm",
+                    None,
+                    None,
+                    None,
+                    Some(seconds)
+                )
+                .is_err()
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn vgm_requests_reject_obsolete_tick_limit() {
+        for request in [
+            serde_json::json!({"workspace":"w","input_path":"s.mml","output_path":"s.vgm","max_ticks":1}),
+            serde_json::json!({"workspace":"w","input_path":"s.mml","output_path":"s.txt","max_ticks":1}),
+        ] {
+            let error = if request["output_path"] == "s.vgm" {
+                serde_json::from_value::<BuildVgmRequest>(request).err()
+            } else {
+                serde_json::from_value::<MdxStreamRequest>(request).err()
+            };
+            assert!(error.unwrap().to_string().contains("max_ticks"));
+        }
     }
 
     #[test]
@@ -2697,7 +2742,7 @@ mod tests {
         assert!(pdx_path.is_none());
         let options = MdxToVgmOptions {
             loop_count: Some(1),
-            max_ticks: Some(100_000),
+            max_steps: Some(100_000),
             ..Default::default()
         };
         let generator = to_vgm_stream_generator(package, options).unwrap();
@@ -2765,6 +2810,22 @@ mod tests {
             let tick = command["tick"].as_u64().unwrap();
             (1..=3).contains(&tick)
         }));
+    }
+
+    #[test]
+    fn mml_trace_can_reach_ticks_after_twenty_minutes() {
+        let result = MmlxMcpServer
+            .mml_vgm_trace(Parameters(MmlVgmTraceRequest {
+                source: "A t19 [r1]255".to_owned(),
+                tick: 20_000,
+                radius: 0,
+                max_commands: 10,
+                pdx_base64: None,
+            }))
+            .unwrap();
+        let report = result_text(result);
+        assert_eq!(report["end_tick"], 20_000);
+        assert!(!report["commands"].as_array().unwrap().is_empty());
     }
 
     #[test]

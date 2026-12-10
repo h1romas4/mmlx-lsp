@@ -221,16 +221,19 @@ mod tests {
         );
         assert_eq!(error["range"], json!([[0, 6], [0, 8]]));
         let error =
-            build(&json!({ "source": "A r1", "format": "vgm", "maxTicks": 2 })).unwrap_err();
+            build(&json!({ "source": "A r1", "format": "vgm", "maxSeconds": 1 })).unwrap_err();
         assert!(
             error["message"]
                 .as_str()
                 .unwrap()
-                .contains("tick limit exceeded")
+                .contains("duration limit exceeded")
         );
         for request in [
             json!({ "source": "A r4", "format": "unknown" }),
             json!({ "source": "A r4", "format": "vgm", "loopCount": 0 }),
+            json!({ "source": "A r4", "format": "vgm", "maxSeconds": 0 }),
+            json!({ "source": "A r4", "format": "vgm", "maxSeconds": 4294967296u64 }),
+            json!({ "source": "A r4", "format": "vgm", "maxTicks": 1 }),
             json!({ "source": "A r4", "format": "vgm", "adpcmMode": "unknown" }),
         ] {
             assert!(build(&request).is_err());

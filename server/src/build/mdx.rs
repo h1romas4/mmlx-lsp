@@ -8,6 +8,9 @@ use soundlog::mdx::convert::{
 use soundlog::mdx::package::MdxPackage;
 use soundlog::meta::Gd3;
 
+/// Total conversion work limit, independent of source time and loop boundaries.
+pub const MAX_VGM_STEPS: u32 = 1_000_000;
+
 /// Errors while converting an MDX package to a serialized VGM.
 #[derive(Debug)]
 pub enum VgmBuildError {
@@ -66,6 +69,9 @@ fn positive_option(request: &Value, name: &str) -> Result<Option<u32>, Value> {
 }
 
 fn options(request: &Value) -> Result<MdxToVgmOptions, Value> {
+    if request.get("maxTicks").is_some() {
+        return Err(super::failure("maxTicks was replaced by maxSeconds"));
+    }
     let adpcm_mode = match request["adpcmMode"].as_str().unwrap_or("through") {
         "through" => AdpcmMode::Through,
         "resample" => AdpcmMode::Resample,
@@ -75,7 +81,10 @@ fn options(request: &Value) -> Result<MdxToVgmOptions, Value> {
     Ok(MdxToVgmOptions {
         adpcm_mode,
         loop_count: positive_option(request, "loopCount")?,
-        max_ticks: Some(positive_option(request, "maxTicks")?.unwrap_or(100_000)),
+        max_duration: Some(std::time::Duration::from_secs(u64::from(
+            positive_option(request, "maxSeconds")?.unwrap_or(1200),
+        ))),
+        max_steps: Some(MAX_VGM_STEPS),
         ..Default::default()
     })
 }
