@@ -864,7 +864,10 @@ impl MmlxMcpServer {
             loop_count: Some(1),
             max_duration: None,
             max_steps: Some(mdx_build::MAX_VGM_STEPS),
-            max_commands_per_tick: Some(10_000),
+            work_limits: Some(soundlog::stream_budget::StreamWorkLimits {
+                max_burst: 10_000,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let mut generator = to_vgm_stream_generator(package, options)
@@ -2810,6 +2813,20 @@ mod tests {
             let tick = command["tick"].as_u64().unwrap();
             (1..=3).contains(&tick)
         }));
+    }
+
+    #[test]
+    fn mml_trace_rejects_excessive_work_without_time_progress() {
+        let error = MmlxMcpServer
+            .mml_vgm_trace(Parameters(MmlVgmTraceRequest {
+                source: "A [[v10]255]255 c4".to_owned(),
+                tick: 0,
+                radius: 0,
+                max_commands: 100,
+                pdx_base64: None,
+            }))
+            .unwrap_err();
+        assert!(error.message.contains("work"), "{error}");
     }
 
     #[test]
